@@ -64,6 +64,44 @@ and their neuron states in fixed point:
 uv run k2-quantized-maze results/k2-hardmaze
 ```
 
+## Quantized evolution
+
+A genome can be evolved on an integer grid instead of in floats. With
+`genome_bits` set in `[K2Genome]`, every matrix entry and link weight is a
+signed integer code of that many bits times `genome_step`. After each
+mutation the genome is rounded back onto the grid and clipped to the largest
+code, so selection only ever sees quantized genomes; values already on the
+grid are not touched, and crossover of two quantized genomes is quantized.
+`genome_rounding` is `nearest`, or `stochastic` (round up with probability
+equal to the fractional part, so a mutation smaller than half a code still
+moves it some of the time, without bias). The step must be 1/n, which keeps
+the all-ones child and the weight-1 link of neutral growth on the grid, so
+growth stays neutral. The decoded weights are products of the codes and are
+not rounded again; `activation_bits` holds neuron states and sensor signals
+in fixed point.
+
+Four maze configs are shipped, each the float maze config plus four lines:
+
+| config | codes | step | value range | rounding | activations |
+| --- | --- | --- | --- | --- | --- |
+| `k2_hardmaze_q8` | INT8 | 1/8 | ±15.875 | nearest | 16 bit |
+| `k2_hardmaze_q4` | INT4 | 1/2 | ±3.5 | nearest | 16 bit |
+| `k2_hardmaze_q4s` | INT4 | 1/2 | ±3.5 | stochastic | 16 bit |
+| `k2_hardmaze_q4w` | INT4 | 1 | ±7 | stochastic | 16 bit |
+
+```bash
+uv run k2-hardmaze --config k2_hardmaze_q4s --seed 0
+```
+
+The four correspond to the cells of an earlier experiment run with the
+previous Python port; no results of this code are reported here. The same
+lines work in a copy of the dual-task or retina config, passed to `--config`
+by path. The champion file holds a quantized genome exactly, and
+`K2Genome.codes` gives its integer codes.
+
+This is separate from `k2-quantized-maze` above, which rounds the weights of
+champions that were evolved in floats.
+
 ## Configuration
 
 The shipped configs (`src/k2graph/experiments/configs/`) hold the paper's
@@ -86,6 +124,7 @@ configuration. The `[K2Genome]` section is the encoding's side:
 | initial compatibility threshold | 1.0 | `[K2SpeciesSet] compatibility_threshold` |
 | species representative | a random member | `[K2SpeciesSet] representative` |
 | decode | `adaptive` | `decode` |
+| quantized genome | off | `genome_bits`, `genome_step`, `genome_rounding`, `activation_bits` |
 | population | 300 (a baseline; the size varies by a few genomes) | `[NEAT] pop_size` |
 | offspring | half asexual (a copy with one mutation), half sexual (a crossover, no mutation) | `[SharpNeatReproduction] offspring_asexual`, `offspring_sexual` |
 | elitism, per species | 0.1 of its target size on the maze and the dual task, 0.2 on the retina | `[SharpNeatReproduction] elitism_proportion` |
