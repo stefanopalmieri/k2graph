@@ -16,7 +16,7 @@ from ..decode import K2Network, decode
 from ..files import write_genome
 from ..genome import DECODES, K2Genome, K2GenomeConfig
 from ..layout import K2Layout
-from ..neat_compat import BalancedReproduction, K2SpeciesSet
+from ..neat_compat import K2SpeciesSet, SharpNeatReproduction, SharpNeatStagnation
 from ..runner import RunResult, evolve, set_global_seed
 
 CONFIG_DIR = Path(__file__).parent / "configs"
@@ -30,7 +30,7 @@ def load_config(name_or_path: str | Path, *, pop_size: int | None = None) -> nea
     if not path.exists():
         raise FileNotFoundError(f"no such config: {name_or_path}")
     config = neat.Config(
-        K2Genome, BalancedReproduction, K2SpeciesSet, neat.DefaultStagnation, str(path)
+        K2Genome, SharpNeatReproduction, K2SpeciesSet, SharpNeatStagnation, str(path)
     )
     if pop_size is not None:
         config.pop_size = pop_size
