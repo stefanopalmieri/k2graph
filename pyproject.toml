@@ -22,10 +22,14 @@ dependencies = [
     "gymnasium-retinatask",
 ]
 
+[project.optional-dependencies]
+viz = ["matplotlib>=3.8"]
+
 [dependency-groups]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
+    "matplotlib>=3.8",
 ]
 
 [project.scripts]
@@ -33,10 +37,11 @@ k2-hardmaze = "k2graph.experiments.hardmaze:main"
 k2-dualtask = "k2graph.experiments.dualtask:main"
 k2-retina = "k2graph.experiments.retina:main"
 k2-quantized-maze = "k2graph.experiments.quantized_maze:main"
+k2-draw = "k2graph.visualize:main"
 
 # None of the three is on PyPI at the revision needed, so each is pinned to a
-# commit. neat-python: canonical fitness sharing, proportional spawn and the
-# dynamic compatibility threshold landed after 2.0.0. gymnasium-hardmaze: the
+# commit. neat-python: the revision the package is tested against.
+# gymnasium-hardmaze: the
 # revision with the corrected rangefinders, the dual task's random food
 # placement and the selectable radar model; an earlier one is a different task.
 [tool.uv.sources]
