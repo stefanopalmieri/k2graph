@@ -47,6 +47,7 @@ ROOT = 1
 
 MATRIX_EDITS = ("cell", "rank1")
 DECODES = ("adaptive", "grid")
+ROUNDINGS = ("nearest", "stochastic")
 
 
 class K2InnovationRegistry:
@@ -119,6 +120,21 @@ class K2GenomeConfig:
         # "adaptive" (one neuron per leaf of the refinement tree) or "grid"
         # (the full grid). The two networks compute the same function.
         ConfigParameter("decode", str, "adaptive"),
+        # Quantized genome; 0 = off. With ``genome_bits`` non-zero every
+        # matrix entry and link weight is a signed integer code of that width
+        # times ``genome_step``: after each mutation the values are rounded
+        # back onto that grid and clipped to +-(2**(bits-1) - 1) codes, so
+        # the search runs over quantized genomes. ``genome_step`` must be
+        # 1/n, so that the all-ones child and weight-1 link of neutral growth
+        # are on the grid. ``genome_rounding``: "nearest", or "stochastic"
+        # (round up with probability equal to the fractional part, so a step
+        # smaller than half a code moves it some of the time, without bias).
+        ConfigParameter("genome_bits", int, 0),
+        ConfigParameter("genome_step", float, 0.125),
+        ConfigParameter("genome_rounding", str, "nearest"),
+        # If non-zero, the decoded network holds neuron states and sensor
+        # signals in fixed point of this many bits (k2graph.decode).
+        ConfigParameter("activation_bits", int, 0),
         ConfigParameter("compatibility_disjoint_coefficient", float, 2.0),
         ConfigParameter("compatibility_excess_coefficient", float, 1.0),
         ConfigParameter("compatibility_weight_coefficient", float, 0.4),
@@ -136,6 +152,24 @@ class K2GenomeConfig:
             )
         if self.decode not in DECODES:
             raise RuntimeError(f"decode must be one of {DECODES}, got {self.decode!r}")
+        if self.genome_rounding not in ROUNDINGS:
+            raise RuntimeError(
+                f"genome_rounding must be one of {ROUNDINGS}, got {self.genome_rounding!r}"
+            )
+        #: Largest integer code of a quantized genome; 0 when it is in floats.
+        self.genome_top = 0
+        if self.genome_bits:
+            if not 2 <= self.genome_bits <= 16:
+                raise RuntimeError(f"genome_bits must be 0 or 2..16, got {self.genome_bits}")
+            self.genome_top = (1 << (self.genome_bits - 1)) - 1
+            one = 1.0 / self.genome_step if self.genome_step > 0.0 else 0.0
+            if one < 1.0 or one != round(one) or one > self.genome_top:
+                raise RuntimeError(
+                    "genome_step must be 1/n with 1.0 inside the code range, "
+                    f"got {self.genome_step} at {self.genome_bits} bits"
+                )
+        if not 0 <= self.activation_bits <= 32:
+            raise RuntimeError(f"activation_bits must be 0..32, got {self.activation_bits}")
         if self.axis_size < 2 or self.axis_size & (self.axis_size - 1):
             raise RuntimeError(f"axis_size must be a power of two, got {self.axis_size}")
         #: The founder shapes as a tuple of first-level strings.
@@ -233,7 +267,53 @@ class K2Genome:
     # -- mutation ----------------------------------------------------------
 
     def mutate(self, config: K2GenomeConfig) -> None:
-        """One mutation, its kind drawn by roulette."""
+        """One mutation, its kind drawn by roulette; a quantized genome is
+        then put back on its grid."""
+        self._mutate_once(config)
+        self.quantize(config)
+
+    def quantize(self, config: K2GenomeConfig) -> None:
+        """Put every matrix entry and link weight on the integer grid.
+
+        A no-op unless ``genome_bits`` is set. Values already on the grid
+        (and within the code range) stay exactly where they are under either
+        rounding, so only what the last mutation touched moves.
+        """
+        top = config.genome_top
+        if not top:
+            return
+        step = config.genome_step
+        stochastic = config.genome_rounding == "stochastic"
+
+        def snap(values: np.ndarray) -> np.ndarray:
+            codes = values / step
+            if stochastic:
+                low = np.floor(codes)
+                off = np.flatnonzero(codes != low)
+                up = np.array([random.random() for _ in off]) < (codes.flat[off] - low.flat[off])
+                low.flat[off] += up
+                codes = low
+            else:
+                codes = np.rint(codes)
+            return np.clip(codes, -top, top) * step + 0.0  # + 0.0: no negative zero
+
+        for node_id in sorted(self.nodes):
+            self.nodes[node_id] = snap(self.nodes[node_id])
+        for innovation in sorted(self.links):
+            link = self.links[innovation]
+            link.weight = float(snap(np.array([link.weight]))[0])
+
+    def codes(self, config: K2GenomeConfig) -> tuple[dict[int, np.ndarray], dict[int, int]]:
+        """A quantized genome's integer codes: the node matrices by node id
+        and the link weights by innovation number. Value = code * step."""
+        if not config.genome_top:
+            raise ValueError("the genome is not quantized (genome_bits is 0)")
+        step = config.genome_step
+        nodes = {n: np.rint(m / step).astype(np.int32) for n, m in self.nodes.items()}
+        links = {i: int(round(link.weight / step)) for i, link in self.links.items()}
+        return nodes, links
+
+    def _mutate_once(self, config: K2GenomeConfig) -> None:
         x = random.random() * (
             config.add_node_prob + config.add_link_prob + config.parameter_edit_prob
         )

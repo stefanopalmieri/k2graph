@@ -51,7 +51,13 @@ class DecodeSettings:
 
     @classmethod
     def from_config(cls, config: K2GenomeConfig, strategy: str | None = None) -> DecodeSettings:
-        return cls(config.shapes, config.later_levels, config.max_depth, strategy or config.decode)
+        return cls(
+            config.shapes,
+            config.later_levels,
+            config.max_depth,
+            strategy or config.decode,
+            activation_bits=config.activation_bits,
+        )
 
     def layouts(
         self, inputs: Sequence[Sequence[float]], outputs: Sequence[Sequence[float]]

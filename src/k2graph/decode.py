@@ -272,8 +272,8 @@ class K2Network:
         activation: The neurons' unit.
         steps: Synchronous steps per :meth:`activate`.
         activation_bits: If non-zero, every neuron state and sensor signal is
-            rounded to an unsigned fixed-point fraction of that many bits.
-            Meant for units whose range is [0, 1].
+            rounded to a multiple of ``1 / (2**bits - 1)``: for a unit whose
+            range is [0, 1], an unsigned fixed-point number of that many bits.
     """
 
     def __init__(
