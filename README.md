@@ -102,6 +102,52 @@ by path. The champion file holds a quantized genome exactly, and
 This is separate from `k2-quantized-maze` above, which rounds the weights of
 champions that were evolved in floats.
 
+## Pruning
+
+`k2graph.prune` finds the neurons of a decoded network that can matter. It
+is an analysis tool and plays no part in scoring.
+
+```python
+from k2graph import decode, prune
+
+result = prune(decode(genome, layouts))
+result.summary()  # neurons, connections, effective_*, kept_*
+result.network  # same outputs, everything else cleared
+```
+
+`effective` is the set of neurons on some path from a sensor to an output
+(a forward sweep from the sensors and a backward sweep from the outputs;
+cycles and self-connections on such paths count). `kept` is what the pruned
+network needs to give the same outputs. The two differ when a neuron's value
+at zero input is not zero: the maze and dual-task unit gives 0.5, so a neuron
+no sensor reaches still feeds a constant to whatever it connects to, and it
+is kept if it reaches an output. The retina unit is zero at zero, and there
+`kept` is `effective`. `result.compact()` removes the dropped neurons.
+
+## Drawing
+
+The figures need matplotlib: `uv sync --extra viz` (or
+`pip install k2graph[viz]`).
+
+```bash
+uv run k2-draw champion.xml --task maze -o network.png           # the network on its layout
+uv run k2-draw champion.xml --task retina --pruned -o pruned.png # only what can affect an output
+uv run k2-draw champion.xml --task maze --blocks -o blocks.png   # outline each neuron's grid region
+uv run k2-draw champion.xml --task maze --genome -o genome.png   # the matrices and their links
+```
+
+`--task` is `maze`, `dual` or `retina`; the file is a champion saved by this
+package or a genome file of the C# implementation. The network figure puts
+neurons at their layout positions (a plane for the maze and the dual task,
+three-dimensional axes for the retina), marks sensors and outputs at the
+task's coordinates with a dotted tie to the neuron each attaches to, colours
+a connection by sign, and scales its width and opacity by magnitude. It
+draws the strongest 150 connections unless `--max-edges` says otherwise, and
+`--decode grid` draws the full grid instead of the adaptive network. The
+genome figure shows every node matrix as a heat map with each link running
+from the cell it refines to its child. `k2graph.visualize.draw_network` and
+`draw_genome` return the matplotlib figure.
+
 ## Configuration
 
 The shipped configs (`src/k2graph/experiments/configs/`) hold the paper's
@@ -225,6 +271,8 @@ What is the same and what is not:
 | `k2graph.layout` | the neuron grid; attachment of sensors and outputs |
 | `k2graph.decode` | the composed pattern and the network, adaptive and grid |
 | `k2graph.quantize` | round-to-nearest weight quantization |
+| `k2graph.prune` | the neurons and connections that can affect an output |
+| `k2graph.visualize` | figures of a network and of a genome (needs matplotlib) |
 | `k2graph.files` | genome and population files, in the C# format |
 | `k2graph.neat_compat` | SharpNEAT's generation step as neat-python reproduction, species and stagnation classes |
 | `k2graph.runner` | the generation loop and run records |
