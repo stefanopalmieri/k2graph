@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "k2graph"
+version = "0.1.0"
+description = "K² Graph: an indirect encoding for neuroevolution that composes a network's weight matrix from a graph of small matrices"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+authors = [{ name = "Stefano Palmieri" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "neat-python",
+    "numpy>=1.24",
+    "gymnasium>=1.1.1",
+    "gymnasium-hardmaze",
+    "gymnasium-retinatask",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+k2-hardmaze = "k2graph.experiments.hardmaze:main"
+k2-dualtask = "k2graph.experiments.dualtask:main"
+k2-retina = "k2graph.experiments.retina:main"
+k2-quantized-maze = "k2graph.experiments.quantized_maze:main"
+
+# None of the three is on PyPI at the revision needed, so each is pinned to a
+# commit. neat-python: canonical fitness sharing, proportional spawn and the
+# dynamic compatibility threshold landed after 2.0.0. gymnasium-hardmaze: the
+# revision with the corrected rangefinders, the dual task's random food
+# placement and the selectable radar model; an earlier one is a different task.
+[tool.uv.sources]
+neat-python = { git = "https://github.com/CodeReclaimers/neat-python.git", rev = "7d9acae0a1e5d7ed6199ffbd525dd15c5c87a86f" }
+gymnasium-hardmaze = { git = "https://github.com/Teaspoon-AI/gymnasium-hardmaze.git", rev = "3977bed5c156e2f447108fa54458be25f312978d" }
+gymnasium-retinatask = { git = "https://github.com/Teaspoon-AI/gymnasium-retinatask.git", rev = "39b4808fa54822dfd6578ead794146c986b32b65" }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/k2graph"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
