@@ -291,6 +291,7 @@ class K2Network:
         self.output_neurons = np.asarray(output_neurons, dtype=int)
         self.activation = activation
         self.steps = steps
+        self.activation_bits = activation_bits
         self._levels = float((1 << activation_bits) - 1) if activation_bits else 0.0
         self.state = np.zeros(weights.shape[0])
 

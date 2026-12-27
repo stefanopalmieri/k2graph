@@ -10,6 +10,9 @@ neurons lie on a regular grid.
 - :mod:`k2graph.decode`: the genome's network, by the adaptive or the grid
   strategy.
 - :mod:`k2graph.quantize`: post-hoc weight quantization.
+- :mod:`k2graph.prune`: the neurons and connections that can affect an output.
+- :mod:`k2graph.visualize`: figures of a network and of a genome (needs
+  matplotlib; not imported here).
 - :mod:`k2graph.files`: genome and population files, shared with the C#
   implementation.
 - :mod:`k2graph.neat_compat`: SharpNEAT's generation step for neat-python.
@@ -34,6 +37,7 @@ from .decode import K2Leaves, K2Network, compose_grid, compose_leaves, decode  #
 from .files import read_genome, read_population, write_genome  # noqa: E402
 from .genome import K2Genome, K2GenomeConfig, K2InnovationRegistry, K2Link  # noqa: E402
 from .layout import K2Layout, fit_points  # noqa: E402
+from .prune import Pruned, prune  # noqa: E402
 from .quantize import quantize_rtn  # noqa: E402
 
 __all__ = [
@@ -44,10 +48,12 @@ __all__ = [
     "K2Leaves",
     "K2Link",
     "K2Network",
+    "Pruned",
     "compose_grid",
     "compose_leaves",
     "decode",
     "fit_points",
+    "prune",
     "quantize_rtn",
     "read_genome",
     "read_population",
