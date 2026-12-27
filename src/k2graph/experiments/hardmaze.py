@@ -31,6 +31,7 @@ import numpy as np
 
 from ..decode import steepened_sigmoid
 from ..layout import fit_points
+from ..neat_compat import MIN_GENOME_FITNESS
 from ..runner import Evaluation, RunResult
 from . import _common
 from ._common import DecodeSettings
@@ -88,7 +89,7 @@ class K2MazeEvaluator:
             genome, self.layouts, steepened_sigmoid, NET_ACTIVATION_STEPS
         )
         if network is None:
-            return Evaluation(fitness=0.0)
+            return Evaluation(fitness=MIN_GENOME_FITNESS)
         # The maze has no randomness; the seed only pins the environment's
         # generator.
         observation, _info = self.env.reset(seed=self.seed)

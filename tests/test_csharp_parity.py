@@ -36,6 +36,7 @@ from k2graph.decode import bipolar_sigmoid, compose_leaves, decode, steepened_si
 from k2graph.experiments._common import DecodeSettings, load_config
 from k2graph.experiments.retina import NETWORK_STEPS, K2RetinaEvaluator
 from k2graph.files import read_genome, read_population
+from k2graph.neat_compat import MIN_GENOME_FITNESS
 
 TASKS = ("maze", "dual", "retina")
 PATTERN_RTOL = 1e-10
@@ -156,7 +157,7 @@ def test_retina_network_outputs_and_fitness_match(data, strategy):
     evaluator = K2RetinaEvaluator(DecodeSettings.from_config(config, strategy))
     for genome, record in genomes(data, "retina"):
         if not record["decodes"]:
-            assert evaluator(genome).fitness == 0.0
+            assert evaluator(genome).fitness == MIN_GENOME_FITNESS
             continue
         network = decode(
             genome,

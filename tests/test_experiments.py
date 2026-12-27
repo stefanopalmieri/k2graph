@@ -6,7 +6,7 @@ import pytest
 
 from k2graph.experiments import dualtask, hardmaze, quantized_maze, retina
 from k2graph.experiments._common import DecodeSettings, load_config
-from k2graph.files import read_genome
+from k2graph.files import read_genome, read_population
 
 EXPERIMENTS = {"k2-hardmaze": hardmaze, "k2-dualtask": dualtask, "k2-retina": retina}
 
@@ -96,3 +96,25 @@ def test_robot_turns_at_most_18_degrees_per_step():
     env.step(hardmaze.robot_action(np.array([1.0, 0.0, 0.0])))
     assert math.degrees(abs(robot.heading - before)) == pytest.approx(18.0, abs=1e-5)
     env.close()
+
+
+def test_fitness_is_floored_and_a_genome_too_deep_scores_the_floor(data, retina_layouts):
+    import neat
+
+    from k2graph.neat_compat import MIN_GENOME_FITNESS
+    from k2graph.runner import Evaluation, evolve
+
+    config = load_config("k2_retina", pop_size=12)
+    result, _ = evolve(
+        neat.Population(config, seed=0),
+        lambda genome, config: Evaluation(fitness=0.0),
+        generations=3,
+        variant="floor",
+        seed=0,
+    )
+    assert result.generations_run == 3 and not result.extinct
+    assert [record.best_fitness for record in result.history] == [MIN_GENOME_FITNESS] * 3
+
+    evaluator = retina.K2RetinaEvaluator(DecodeSettings.from_config(config.genome_config))
+    deep = [g for g in read_population(data / "retina_mutated.xml")[0] if g.longest_path() > 1]
+    assert deep and all(evaluator(g).fitness == MIN_GENOME_FITNESS for g in deep)

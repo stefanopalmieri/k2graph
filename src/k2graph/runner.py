@@ -1,7 +1,8 @@
 """The evolution loop shared by the experiments.
 
-neat-python supplies reproduction and speciation; this module drives them one
-generation at a time so that a run can stop the moment a genome solves the
+The config's reproduction and species classes (:mod:`k2graph.neat_compat`)
+make each generation; this module drives them one generation at a time, with
+fitness floored at ``MIN_GENOME_FITNESS``, so that a run can stop the moment a genome solves the
 task, records one line of statistics per generation, and scores genomes in a
 process pool when asked. Scoring a genome draws no random numbers, so a
 pooled run produces the same generations as a serial one.
@@ -13,11 +14,13 @@ import json
 import random
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import neat
 import numpy as np
+
+from .neat_compat import MIN_GENOME_FITNESS
 
 __all__ = ["Evaluation", "GenerationRecord", "RunResult", "evolve", "set_global_seed"]
 
@@ -200,6 +203,8 @@ def evolve(
             total = 0.0
             solved_this_gen = False
             for genome, evaluation in zip(genomes, evaluators(genomes), strict=True):
+                if evaluation.fitness < MIN_GENOME_FITNESS:
+                    evaluation = replace(evaluation, fitness=MIN_GENOME_FITNESS)
                 genome.fitness = evaluation.fitness
                 total += evaluation.fitness
                 if gen_best is None or evaluation.fitness > gen_best.fitness:
@@ -252,7 +257,7 @@ def evolve(
             population.population = population.reproduction.reproduce(
                 config, population.species, config.pop_size, population.generation
             )
-            if not population.species.species:
+            if not population.population:
                 extinct = True
                 break
             population.species.speciate(config, population.population, population.generation)

@@ -26,6 +26,7 @@ import gymnasium as gym
 import gymnasium_hardmaze  # noqa: F401  (registers DualTask-v0)
 
 from ..decode import steepened_sigmoid
+from ..neat_compat import MIN_GENOME_FITNESS
 from ..runner import Evaluation, RunResult
 from . import _common
 from ._common import DecodeSettings
@@ -65,7 +66,7 @@ class K2DualTaskEvaluator:
             genome, self.layouts, steepened_sigmoid, NET_ACTIVATION_STEPS
         )
         if network is None:
-            return Evaluation(fitness=0.0)
+            return Evaluation(fitness=MIN_GENOME_FITNESS)
         scores = [self._run_scenario(network, scenario) for scenario in SCENARIOS]
         return Evaluation(
             fitness=sum(scores) / len(scores),

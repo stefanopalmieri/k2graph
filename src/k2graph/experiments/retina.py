@@ -29,6 +29,7 @@ import numpy as np
 from gymnasium_retinatask import RetinaPatterns
 
 from ..decode import bipolar_sigmoid
+from ..neat_compat import MIN_GENOME_FITNESS
 from ..runner import Evaluation, RunResult
 from . import _common
 from ._common import DecodeSettings
@@ -89,7 +90,7 @@ class K2RetinaEvaluator:
     def __call__(self, genome, config=None) -> Evaluation:
         network = self.settings.decode(genome, self.layouts, bipolar_sigmoid, NETWORK_STEPS)
         if network is None:
-            return Evaluation(fitness=0.0, accuracy=0.0)
+            return Evaluation(fitness=MIN_GENOME_FITNESS, accuracy=0.0)
         outputs = self.outputs(network)
         error = float(np.abs(outputs - self.targets).sum())
         # An output of exactly 0 counts as negative.
