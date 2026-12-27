@@ -12,7 +12,8 @@ neurons lie on a regular grid.
 - :mod:`k2graph.quantize`: post-hoc weight quantization.
 - :mod:`k2graph.files`: genome and population files, shared with the C#
   implementation.
-- :mod:`k2graph.neat_compat`, :mod:`k2graph.runner`: the neat-python side.
+- :mod:`k2graph.neat_compat`: SharpNEAT's generation step for neat-python.
+- :mod:`k2graph.runner`: the generation loop and run records.
 - :mod:`k2graph.experiments`: the hard maze, the dual task and the retina.
 """
 

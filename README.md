@@ -13,10 +13,11 @@ the network computes.
 This package is the Python reference implementation that accompanies the
 paper comparing K² Graph with ES-HyperNEAT (Risi & Stanley, 2012) on the
 hard maze, the dual task and the left & right retina task. The genome is a
-[neat-python](https://github.com/CodeReclaimers/neat-python) genome type, and
-the tasks are the
-[gymnasium-hardmaze](https://github.com/Teaspoon-AI/gymnasium-hardmaze) and
-[gymnasium-retinatask](https://github.com/Teaspoon-AI/gymnasium-retinatask)
+[neat-python](https://github.com/CodeReclaimers/neat-python) genome type,
+evolved with the generation step of SharpNEAT (the loop the paper's runs
+use) written as neat-python reproduction and species classes. The tasks are
+the [gymnasium-hardmaze](https://github.com/Teaspoon-AI/gymnasium-hardmaze)
+and [gymnasium-retinatask](https://github.com/Teaspoon-AI/gymnasium-retinatask)
 environments.
 
 ## Install
@@ -85,12 +86,23 @@ configuration. The `[K2Genome]` section is the encoding's side:
 | initial compatibility threshold | 1.0 | `[K2SpeciesSet] compatibility_threshold` |
 | species representative | a random member | `[K2SpeciesSet] representative` |
 | decode | `adaptive` | `decode` |
-| population | 300 | `[NEAT] pop_size` |
+| population | 300 (a baseline; the size varies by a few genomes) | `[NEAT] pop_size` |
+| offspring | half asexual (a copy with one mutation), half sexual (a crossover, no mutation) | `[SharpNeatReproduction] offspring_asexual`, `offspring_sexual` |
+| elitism, per species | 0.1 of its target size on the maze and the dual task, 0.2 on the retina | `[SharpNeatReproduction] elitism_proportion` |
+| parents | roulette wheel over the fittest 0.8 of the species | `[SharpNeatReproduction] selection_proportion` |
+| interspecies mating | 0.01 of sexual offspring | `[SharpNeatReproduction] interspecies_mating` |
+| species count steered toward | 48 to 50 on the maze and the dual task, 28 to 30 on the retina | `[K2SpeciesSet] target_species_min`, `target_species_max` |
+| species drop-off | 200 generations without improvement | `[SharpNeatStagnation] dropoff_age` |
+| fitness of a genome that does not decode | 1e-7, the floor of every fitness | `k2graph.neat_compat.MIN_GENOME_FITNESS` |
 | generations: maze / dual task / retina | 1000 / 500 / 2000 | `--generations` |
 | network steps | 2 per simulation step (maze, dual task); 4 per pattern (retina) | fixed by the task |
 
-The matrix edit is the one setting that differs between tasks. Sensor and
-output coordinates are the tasks' own.
+The matrix edit, the layout, the elitism proportion and the species range
+are what differ between tasks; the last two are the C# drivers' values as
+they stand. The species range is a pair of numbers in the config and does
+not follow `--population` (the C# retina driver uses a tenth of the
+population, less two, to a tenth). Sensor and output coordinates are the
+tasks' own.
 
 ### Decode strategies
 
@@ -127,27 +139,36 @@ What is the same and what is not:
 
 - **Same:** the genome, the mutation operators and their rates, crossover,
   the distance, the layouts, the decoded network, the retina task.
-- **The evolution loop differs.** The C# runs use SharpNEAT: an offspring is
-  either one parent's copy with one mutation or a crossover without mutation,
-  parents are drawn in proportion to fitness, elitism is a proportion of each
-  species (0.1 on the maze and the dual task, 0.2 on the retina), and the
-  compatibility threshold is steered toward 48 to 50 species on the maze and
-  the dual task and 28 to 30 on the retina. Here the loop is neat-python's: every
-  offspring is a crossover of two parents drawn uniformly from the top fifth
-  of a species (a copy when both draws are the same genome) followed by one
-  mutation, two elites per species survive, and the threshold is steered
-  toward 10 species. The population settings are in the configs' sections
-  other than `[K2Genome]`.
-- **Random numbers differ**, so a seed does not give the same run in the two
-  implementations.
-- **The robot simulator differs.** `gymnasium-hardmaze` is a separate
-  implementation of the maze and dual-task worlds. The experiments scale the
-  turn outputs so the robot turns at most 18 degrees per step, as in the C#
-  runs. The two simulators still do not agree step for step, and a recurrent
-  controller can amplify a small difference, so a genome's fitness in one is
-  not exactly its fitness in the other. In the dual task the C# runs keep the
-  first food item at a fixed position and draw the other three once per run;
-  here all four are drawn once per run.
+- **The evolution loop follows SharpNEAT's**, the one the C# runs use
+  (`k2graph.neat_compat`): species sized by mean fitness, an elite kept per
+  species, offspring half asexual (one mutation) and half sexual (crossover,
+  no mutation), roulette-wheel parents from the fittest 0.8 of a species,
+  interspecies mating, offspring placed in their parents' species first and
+  compared against a random member, the compatibility threshold steered
+  toward a range of species counts with an accelerating step, and species
+  drop-off. What still differs:
+  - Random numbers: the generators and the order of draws differ, so a seed
+    does not give the same run in the two implementations.
+  - Order: C# walks its species table in hash-table order and sorts a
+    species with an unstable sort; here species are walked in order of
+    creation and genomes of equal fitness keep their previous order. This
+    changes which of several equal genomes is an elite, which species a
+    genome joins when it fits several, and the walk of the interspecies
+    roulette wheel.
+  - Scoring: C# scores a genome once and elites keep their fitness; here
+    every genome is scored every generation. Scoring is deterministic, so
+    the fitness is the same.
+  - The check for a 5 % change in mean genome size is done in double
+    precision here and in single precision in C#.
+  - SharpNEAT's pruning phase, which the C# drivers switch off, is absent.
+- **The robot simulator differs.** The maze and the dual task run in
+  `gymnasium-hardmaze`, not the C# engine, with the robot's turn rate set
+  to the C# runs' 18 degrees per step. A genome's fitness here is close to
+  its C# fitness but not the same: the two simulators differ in the last
+  digits of the robot's heading, and a pie-slice sensor that switches one
+  step earlier or later can send a trajectory elsewhere. In the dual task
+  the C# runs keep the first food item at a fixed position and draw the
+  other three once per run; here all four are drawn once per run.
 - **Arithmetic.** The C# network sums a neuron's inputs in a fixed pairwise
   order, which makes neutral growth and the agreement of its results exact
   to the bit. Here the sums are numpy's, and both hold to rounding. The C#
@@ -166,7 +187,7 @@ What is the same and what is not:
 | `k2graph.decode` | the composed pattern and the network, adaptive and grid |
 | `k2graph.quantize` | round-to-nearest weight quantization |
 | `k2graph.files` | genome and population files, in the C# format |
-| `k2graph.neat_compat` | the species set and reproduction classes used with neat-python |
+| `k2graph.neat_compat` | SharpNEAT's generation step as neat-python reproduction, species and stagnation classes |
 | `k2graph.runner` | the generation loop and run records |
 | `k2graph.experiments` | the three tasks, their configs, and the quantized maze re-scoring |
 
