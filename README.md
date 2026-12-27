@@ -130,23 +130,50 @@ The figures need matplotlib: `uv sync --extra viz` (or
 `pip install k2graph[viz]`).
 
 ```bash
-uv run k2-draw champion.xml --task maze -o network.png           # the network on its layout
-uv run k2-draw champion.xml --task retina --pruned -o pruned.png # only what can affect an output
-uv run k2-draw champion.xml --task maze --blocks -o blocks.png   # outline each neuron's grid region
-uv run k2-draw champion.xml --task maze --genome -o genome.png   # the matrices and their links
+uv run k2-draw champion.xml --task maze -o network.pdf            # the network on its layout
+uv run k2-draw champion.xml --task retina --pruned -o pruned.png  # only what can affect an output
+uv run k2-draw a.xml b.xml c.xml --task maze -o panels.pdf        # side by side as (a), (b), (c)
+uv run k2-draw champion.xml --task maze --genome -o genome.svg    # the matrices and their links
+uv run k2-draw champ_g6.xml champ_g21.xml --task maze --composite -o lineage.pdf
 ```
 
-`--task` is `maze`, `dual` or `retina`; the file is a champion saved by this
-package or a genome file of the C# implementation. The network figure puts
-neurons at their layout positions (a plane for the maze and the dual task,
-three-dimensional axes for the retina), marks sensors and outputs at the
-task's coordinates with a dotted tie to the neuron each attaches to, colours
-a connection by sign, and scales its width and opacity by magnitude. It
-draws the strongest 150 connections unless `--max-edges` says otherwise, and
-`--decode grid` draws the full grid instead of the adaptive network. The
-genome figure shows every node matrix as a heat map with each link running
-from the cell it refines to its child. `k2graph.visualize.draw_network` and
-`draw_genome` return the matplotlib figure.
+`--task` is `maze`, `dual` or `retina`; a file is a champion saved by this
+package or a genome file of the C# implementation; the output is a PDF, an
+SVG or a PNG by its extension. The figures follow the network figures of the
+ES-HyperNEAT paper (its Figures 10, 13 and 19):
+
+- White page, no axes or legend. A neuron is a small open circle at its
+  layout position, with a smaller circle inside it if it connects to itself.
+  A connection is a straight line, black if positive and red if negative, as
+  wide as it is strong.
+- Sensors and outputs are filled black dots at the task's own coordinates.
+  They are not neurons: each attaches to one, and the attachment is a thin
+  black line of fixed width (0.5 pt). On the robot tasks their rows lie on
+  grey bands named Outputs, Rangefinders and Radar.
+- Every connection is drawn. The strongest is 2 pt wide up to 250
+  connections and thinner beyond that, in proportion to the square root of
+  their number (0.69 pt for the 2116 connections of a depth-1 maze
+  champion), so that a dense network stays a drawing of lines.
+  `--min-strength 0.1` leaves out connections under a tenth of the strongest
+  and `--max-edges N` keeps the N strongest; both are off by default.
+- The retina's layout is three-dimensional and is drawn flat: across the page
+  is the layout's x (left retina on the left), up the page its y (inputs at
+  the bottom, outputs at the top), and a unit of z moves a neuron 0.09 to the
+  right and 0.07 up, so that neurons differing only in z sit side by side.
+- The caption gives the network drawn (`ANN: 46 n, 2116 c`; with `--pruned`,
+  the neurons and connections kept) and the genome (`K²: 2 nodes, 1 link`).
+- `--blocks` outlines in light grey the grid region each neuron stands for
+  (robot tasks), and `--decode grid` draws the full grid instead of the
+  adaptive network.
+
+`--genome` draws each node matrix as a picture (black positive, red negative,
+white zero) and each link as an arrow from the cell it refines to its child.
+`--composite` (maze) stacks, per file, the genome, the network and the
+robot's path through the maze from one episode of `HardMaze-v0`, over a
+caption with the generation (from a file name ending `_g<N>`), the sizes and
+that episode's fitness. In Python: `k2graph.visualize.load`, `draw_network`,
+`draw_genome`, `draw_panels`, `draw_trajectory` and `draw_composite`, each
+returning the matplotlib figure.
 
 ## Configuration
 
