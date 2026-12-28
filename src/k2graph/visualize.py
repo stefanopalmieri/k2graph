@@ -23,7 +23,8 @@ white: no axes, no legend.
   is the layout's x (left retina on the left), its vertical the layout's y
   (inputs at the bottom, outputs at the top), and the layout's z shifts a
   neuron a little up and to the right, so that neurons differing only in z do
-  not hide one another.
+  not hide one another. The sensors are drawn a row below their coordinates
+  and the outputs a row above theirs, clear of the neurons.
 - Underneath, a caption in a serif face: ``ANN: 46 n, 2116 c`` (neurons and
   connections drawn) and ``K²: 2 nodes, 1 link`` (the genome).
 
@@ -87,6 +88,11 @@ SERIF = "DejaVu Serif"
 ATTACHMENT_WIDTH = 0.5  # points
 #: How far a unit of the layout's z moves a neuron on the page (x, y).
 Z_SHIFT = (0.09, 0.07)
+#: How far below (sensors) and above (outputs) their coordinates the retina's
+#: terminals are drawn, which puts them on rows of their own, clear of neurons.
+TERMINAL_SHIFT = 0.2
+#: Left margin of a robot network, in layout units, for the band names.
+NAME_MARGIN = 0.62
 
 TASKS = ("maze", "dual", "retina")
 BAND_NAMES = ("Outputs", "Rangefinders", "Radar")  # top to bottom
@@ -217,8 +223,10 @@ def draw_network(
         label: A panel label for the caption, e.g. ``"(a)"``.
         caption: Write the caption line(s) under the network.
         extra: More caption lines, after the sizes.
-        band_names: Name the grey bands of a robot network.
-        name_size: Font size of those names, in points.
+        band_names: Name the grey bands of a robot network, in the margin
+            the bands run into at the left of the network.
+        name_size: Font size of those names, in points; made smaller if the
+            margin is narrower than the longest of them.
         ax: Axes to draw into; a new figure if None.
     """
     plt = _pyplot()
@@ -235,23 +243,27 @@ def draw_network(
         drawn = kept
 
     if ax is None:
-        figure = plt.figure(figsize=(4.4, 4.9), facecolor="white")
-        ax = figure.add_axes([0.04, 0.13, 0.92, 0.85])
+        figure = plt.figure(figsize=(4.8, 4.2) if robot else (4.4, 4.9), facecolor="white")
+        ax = figure.add_axes([0.03, 0.15, 0.94, 0.83])
     else:
         figure = ax.figure
     centers = _page(where.centers)
     inputs, outputs = _page(layout.inputs), _page(layout.outputs)
+    if not robot:
+        inputs = inputs - (0.0, TERMINAL_SHIFT)
+        outputs = outputs + (0.0, TERMINAL_SHIFT)
+    names = []
     scale = float(np.abs(network.weights).max()) or 1.0
 
     # -- bands under the terminal rows of a robot network
     if robot:
         rows = sorted({round(y, 6) for y in (*inputs[:, 1], *outputs[:, 1])}, reverse=True)
         for y, name in zip(rows, BAND_NAMES, strict=False):
-            ax.add_patch(Rectangle((-1.1, y - 0.045), 2.2, 0.09, color=BAND, linewidth=0, zorder=0))
+            ax.add_patch(Rectangle((-1.1 - NAME_MARGIN, y - 0.045), 2.2 + NAME_MARGIN, 0.09,
+                                   color=BAND, linewidth=0, zorder=0))  # fmt: skip
             if band_names:
-                ax.text(-0.75, y - 0.004, name, ha="center", va="center", fontsize=name_size,
-                        fontweight="bold", color=BLACK, zorder=7,
-                        bbox={"facecolor": BAND, "edgecolor": "none", "pad": 0.6})  # fmt: skip
+                names.append(ax.text(-1.14, y - 0.004, name, ha="right", va="center",
+                                     fontsize=name_size, fontweight="bold"))  # fmt: skip
         if blocks:
             for low, high, show in zip(where.low, where.high, drawn, strict=True):
                 if show:
@@ -304,11 +316,22 @@ def draw_network(
 
     everything = np.concatenate([centers[drawn], inputs, outputs])
     low, high = everything.min(axis=0), everything.max(axis=0)
-    pad = 0.12 if robot else 0.06
-    ax.set_xlim(low[0] - pad, high[0] + pad)
+    if robot:  # the same frame for every robot network, so that panels align
+        ax.set_xlim(-1.12 - NAME_MARGIN, 1.12)
+    else:
+        ax.set_xlim(low[0] - 0.06, high[0] + 0.06)
     ax.set_ylim(low[1] - 0.07, high[1] + 0.07)
     ax.set_aspect("equal")
     ax.axis("off")
+    if names:  # shrink the names, if need be, to fit the margin left of the network
+        ax.apply_aspect()
+        room = np.diff(ax.transData.transform([(-1.1 - NAME_MARGIN + 0.03, 0), (-1.14, 0)])[:, 0])[
+            0
+        ]
+        widest = max(name.get_window_extent().width for name in names)
+        if widest > room:
+            for name in names:
+                name.set_fontsize(name_size * room / widest)
     if caption:
         lines = [f"ANN: {int(drawn.sum())} n, {int(np.count_nonzero(weights))} c"]
         if genome is not None:
@@ -459,6 +482,7 @@ def draw_panels(drawings: Sequence[Drawing], **options):
     count = len(drawings)
     figure, axes = plt.subplots(1, count, figsize=(3.0 * count, 3.6), facecolor="white",
                                 squeeze=False)  # fmt: skip
+    figure.subplots_adjust(left=0.02, right=0.98, top=0.98, bottom=0.17, wspace=0.08)
     for index, (drawing, ax, label) in enumerate(
         zip(drawings, axes[0], _labels(count), strict=True)
     ):
@@ -473,7 +497,6 @@ def draw_panels(drawings: Sequence[Drawing], **options):
             ax=ax,
             **options,
         )
-    figure.subplots_adjust(left=0.02, right=0.98, top=0.98, bottom=0.17, wspace=0.08)
     return figure
 
 

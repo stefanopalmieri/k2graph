@@ -120,9 +120,41 @@ def test_the_retina_is_drawn_flat_with_no_neuron_hidden(data):
     # Inputs along the bottom, outputs at the top, the two retinas apart.
     terminals = np.asarray(ax.collections[-1].get_offsets())
     sensors, outputs = terminals[:9], terminals[9:]
-    assert sensors[:, 1].max() < neurons[:, 1].mean() < outputs[:, 1].min()
+    assert sensors[:, 1].max() < neurons[:, 1].min()
+    assert neurons[:, 1].max() < outputs[:, 1].min()
     assert sensors[:4, 0].max() < sensors[4:8, 0].min()
     assert texts(figure) == ["ANN: 46 n, 382 c"]  # no bands on the retina
+
+
+@pytest.mark.parametrize("generation", [0, 44, 119])
+@pytest.mark.parametrize("strategy", ["adaptive", "grid"])
+def test_no_two_retina_markers_share_a_position(data, generation, strategy):
+    drawing = load(data / f"retina_champion_g{generation}.xml", "retina", strategy)
+    figure = draw_network(drawing.network, drawing.where, drawing.layout)
+    (ax,) = figure.axes
+    neurons = np.asarray(ax.collections[2].get_offsets())
+    terminals = np.asarray(ax.collections[-1].get_offsets())
+    assert len(neurons) == drawing.network.neurons and len(terminals) == 9 + 2
+    markers = np.concatenate([neurons, terminals])
+    apart = np.linalg.norm(markers[:, None] - markers[None], axis=2)
+    assert apart[~np.eye(len(markers), dtype=bool)].min() > 0.015
+
+
+def test_band_names_stand_left_of_everything_drawn(data):
+    for task, file in (("maze", "maze_champion.xml"), ("dual", "dual_champion.xml")):
+        drawing = load(data / file, task)
+        figure = draw_network(drawing.network, drawing.where, drawing.layout)
+        (ax,) = figure.axes
+        figure.canvas.draw()
+        names = [t for t in ax.texts if t.get_text() in ("Outputs", "Rangefinders", "Radar")]
+        assert len(names) == 3
+        right = max(t.get_window_extent().x1 for t in names)
+        left = min(t.get_window_extent().x0 for t in names)
+        marks = np.concatenate([np.asarray(c.get_offsets()) for c in ax.collections[2:]])
+        ends = np.concatenate([np.concatenate(c.get_segments()) for c in ax.collections[:2]])
+        drawn = ax.transData.transform(np.concatenate([marks, ends]))[:, 0].min()
+        assert right < drawn - 3  # pixels
+        assert left > ax.transData.transform((ax.get_xlim()[0], 0))[0]
 
 
 def test_the_pruned_figure_draws_only_what_can_affect_an_output(data):

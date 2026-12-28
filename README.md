@@ -149,7 +149,7 @@ ES-HyperNEAT paper (its Figures 10, 13 and 19):
 - Sensors and outputs are filled black dots at the task's own coordinates.
   They are not neurons: each attaches to one, and the attachment is a thin
   black line of fixed width (0.5 pt). On the robot tasks their rows lie on
-  grey bands named Outputs, Rangefinders and Radar.
+  grey bands named Outputs, Rangefinders and Radar in the margin at the left.
 - Every connection is drawn. The strongest is 2 pt wide up to 250
   connections and thinner beyond that, in proportion to the square root of
   their number (0.69 pt for the 2116 connections of a depth-1 maze
@@ -160,6 +160,8 @@ ES-HyperNEAT paper (its Figures 10, 13 and 19):
   is the layout's x (left retina on the left), up the page its y (inputs at
   the bottom, outputs at the top), and a unit of z moves a neuron 0.09 to the
   right and 0.07 up, so that neurons differing only in z sit side by side.
+  Sensors are drawn a row below their coordinates and outputs a row above,
+  clear of the neurons.
 - The caption gives the network drawn (`ANN: 46 n, 2116 c`; with `--pruned`,
   the neurons and connections kept) and the genome (`K²: 2 nodes, 1 link`).
 - `--blocks` outlines in light grey the grid region each neuron stands for
