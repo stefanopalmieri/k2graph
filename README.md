@@ -8,7 +8,8 @@ Kronecker product) gives the weight matrix of a recurrent network whose
 neurons lie on a regular grid. Sensors and outputs sit at the task's own
 coordinates and attach to the nearest neuron. Evolution edits the matrices,
 the link weights and the graph, and a new node enters without changing what
-the network computes.
+the network computes. The equations are in
+[The mathematics](#the-mathematics).
 
 This package is the Python reference implementation that accompanies the
 paper comparing K² Graph with ES-HyperNEAT (Risi & Stanley, 2012) on the
@@ -257,6 +258,371 @@ pattern is the leaf pattern repeated, entry for entry, and the two networks
 compute the same outputs up to floating-point summation order (the tests
 hold them to 1e-9). The adaptive network is smaller: refining one cell of a
 16 x 16 root gives 46 neurons against the grid's 256.
+
+## The mathematics
+
+What the code computes, as equations. Indices start at 0, $`J_m`$ is the
+$`m \times m`$ matrix of ones, $`E_{rc}`$ the $`a \times a`$ matrix with a
+one at $`(r, c)`$ and zeros elsewhere, $`\otimes`$ the Kronecker product and
+$`\circ`$ the entrywise product.
+
+### Genome
+
+A genome is a set of nodes and a set of links. Node $`n`$ carries a matrix
+$`M_n \in \mathbb{R}^{a \times a}`$, with $`a = 2^h`$ the same for every node
+(`axis_size`). A link $`(p, (r, c), k, w)`$ refines cell $`(r, c)`$ of
+parent $`p`$ with child $`k`$, at weight $`w`$; the code stores the cell as
+the row-major index $`ra + c`$. Write $`\Lambda_n(r, c)`$ for the set of
+pairs $`(k, w)`$ of the links that refine cell $`(r, c)`$ of node $`n`$; the
+cell is *refined* if this set is not empty. A cell can carry several links,
+to different children. The links form a directed acyclic graph, and the
+*root* is node 1. A genome also carries the index of its founder shape (see
+Layout), which never changes.
+
+The *height* of a node is the longest chain of links below it, and the
+*depth* of the genome is the largest height:
+
+```math
+h(n) = \begin{cases} 0 & \text{if no link has parent } n \\ 1 + \max\limits_{\text{links } (n,\,\cdot\,,\,k,\,\cdot)} h(k) & \text{otherwise} \end{cases}
+\qquad\qquad D = \max_n h(n)
+```
+
+The code takes the maximum over all nodes, not only over paths from the
+root; the operators below keep every node reachable from the root, so
+$`D = h(1)`$. A genome with $`D`$ greater than `max_depth` does not decode.
+Node ids and link innovation numbers come from a registry shared by the
+whole run: a node id is a function of (cell, parent), an innovation number
+of (cell, parent, child).
+
+### Composed pattern
+
+Each node has a pattern $`P_n`$, a square matrix of side $`a \cdot s_n`$
+with $`s_n = a^{h(n)}`$. Cell $`(r, c)`$ of $`M_n`$ becomes an
+$`s_n \times s_n`$ block: a uniform block if the cell is unrefined, and
+otherwise the sum over its links of cell value times link weight times the
+child's pattern:
+
+```math
+P_n = \sum_{r=0}^{a-1} \sum_{c=0}^{a-1} E_{rc} \otimes B_n^{rc},
+\qquad
+B_n^{rc} = \begin{cases}
+M_n[r,c] \; J_{s_n} & \text{if } \Lambda_n(r,c) = \emptyset \\
+\sum\limits_{(k,w) \in \Lambda_n(r,c)} M_n[r,c] \; w \; \bigl( P_k \otimes J_{s_n / (a s_k)} \bigr) & \text{otherwise}
+\end{cases}
+```
+
+A node without links has $`P_n = M_n`$. A child whose pattern is smaller
+than the block (its height is less than $`h(n) - 1`$) is brought to size by
+the factor $`\otimes\, J_{s_n/(a s_k)}`$, which repeats each of its entries
+over a square. With $`U_n`$ the 0/1 matrix that marks the unrefined cells of
+$`M_n`$, the same definition in one line is
+
+```math
+P_n = (M_n \circ U_n) \otimes J_{s_n} \; + \sum_{\text{links } (n,(r,c),k,w)} w \, M_n[r,c] \;\, E_{rc} \otimes P_k \otimes J_{s_n/(a s_k)}
+```
+
+The *grid pattern* is $`G = P_1`$, of side $`N = a^{D+1}`$
+(`compose_grid`). Entry by entry: write a grid index $`i`$ in base $`a`$ as
+digits $`(i_0, \dots, i_D)`$, most significant first. Then
+$`G[i,j] = F_1^0(i,j)`$ with
+
+```math
+F_n^{\ell}(i,j) = \begin{cases}
+M_n[i_\ell, j_\ell] & \text{if } \Lambda_n(i_\ell, j_\ell) = \emptyset \\
+\sum\limits_{(k,w) \in \Lambda_n(i_\ell, j_\ell)} M_n[i_\ell, j_\ell] \; w \; F_k^{\ell+1}(i,j) & \text{otherwise}
+\end{cases}
+```
+
+Digit $`\ell`$ of the row index and digit $`\ell`$ of the column index pick
+a cell of the matrix at level $`\ell`$; the recursion stops at the first
+unrefined cell and ignores the remaining digits. The links of one cell are
+added in order of innovation number, so the floating-point sum does not
+depend on the order in which the genome acquired them; a term whose factor
+$`M_n[r,c]\,w`$ is exactly zero is skipped.
+
+### Adaptive decode
+
+The adaptive decode keeps one neuron for every run of grid indices that the
+pattern cannot tell apart. A digit string $`d = (d_0, \dots, d_m)`$ names a
+block of neurons at level $`m`$. Rows and columns of a matrix index the same
+blocks, so a link that refines cell $`(r, c)`$ subdivides block $`r`$ and
+block $`c`$, each as its child is subdivided. The set $`S_n`$ of subdivided
+blocks under node $`n`$ is
+
+```math
+S_n = \bigcup_{\text{links } (n,(r,c),k,w)} \;\; \bigcup_{b \in \{r,\, c\}} \Bigl( \{ (b) \} \cup \{ (b, t) : t \in S_k \} \Bigr)
+```
+
+The union is the *join* of the code (`_join`): where several children
+subdivide one block, the block gets their common refinement. A link
+subdivides whatever its weight and its cell's value, zero included. The
+*leaves* are the strings not in $`S_1`$ whose proper prefixes all are, in
+lexicographic order; $`\mathrm{level}(u)`$ is the length of leaf $`u`$ less
+one, between 0 and $`D`$. Leaf $`u`$ *covers* the $`a^{D - \mathrm{level}(u)}`$
+grid indices whose digits begin with $`u`$; these are consecutive, and
+$`\lambda(i)`$ denotes the leaf covering index $`i`$.
+
+The *leaf pattern* is $`L[u,v] = F_1^0(u,v)`$, the recursion above on the
+leaves' digits (`compose_leaves`). It is well defined: when the cell
+$`(u_\ell, v_\ell)`$ is refined, both blocks are subdivided, so both leaves
+have a digit $`\ell + 1`$. The grid pattern is the leaf pattern with every
+leaf repeated over the indices it covers:
+
+```math
+G[i,j] = L[\lambda(i), \lambda(j)] \qquad \text{for all } 0 \le i, j < a^{D+1}
+```
+
+### Network
+
+There is one neuron per leaf (adaptive) or per grid index (grid). Let
+$`A`$ be the pattern, $`L`$ or $`G`$. A neuron at level $`\ell`$ is one of
+$`a^{\ell}`$ that stand where one founder-level neuron would, and sends that
+share of its row of the pattern:
+
+```math
+W[u,v] = a^{-\mathrm{level}(u)} \, A[u,v]
+```
+
+In the grid network every neuron has level $`D`$. Sensor $`i`$ is attached
+to neuron $`m_i`$ and output $`j`$ reads neuron $`o_j`$ (see Layout). A
+sensor is not a neuron: its signal $`\sigma_i`$ is a source that sends row
+$`m_i`$ of the pattern, without the share. All neurons update together,
+from $`x^0 = 0`$:
+
+```math
+x^{t+1}_v = \varphi\Bigl( \sum_u x^t_u \, W[u,v] \; + \; \sum_i \sigma_i \, A[m_i, v] \Bigr), \qquad y_j = x_{o_j}
+```
+
+One call of `activate` holds the signals for a fixed number of steps (2 on
+the maze and the dual task, 4 on the retina) and the state carries over to
+the next call. The unit $`\varphi`$ is
+
+```math
+\varphi(z) = \frac{1}{1 + e^{-4.9 z}} \;\; \text{(maze, dual task)}, \qquad \varphi(z) = \frac{2}{1 + e^{-4.9 z}} - 1 \;\; \text{(retina)}
+```
+
+The two networks compute the same outputs. If the grid state is the leaf
+state repeated, $`x_i = x_{\lambda(i)}`$, then the input to grid neuron
+$`j`$ is
+
+```math
+\sum_i x_{\lambda(i)} \, a^{-D} \, L[\lambda(i), \lambda(j)] = \sum_u a^{D - \mathrm{level}(u)} \, a^{-D} \, x_u \, L[u, \lambda(j)] = \sum_u x_u \, W[u, \lambda(j)]
+```
+
+which is the input to leaf $`\lambda(j)`$, so the states stay equal; the
+sensor terms agree because the adaptive network attaches a sensor to the
+leaf covering its grid neuron. In floating point the two sums are taken in
+different orders and agree to rounding.
+
+### Neutral growth
+
+*Add node* draws a node $`p`$ and a cell $`(r, c)`$ of it, both uniformly
+(zero cells included). The child's id is the registry's for that cell and
+parent; if the genome already has that node, nothing happens. Otherwise the
+genome gains a child $`k`$ with $`M_k = J_a`$ and a link
+$`(p, (r,c), k, w)`$, where $`w = 1`$ if the cell was unrefined and
+$`w = 0`$ if it already carried a link. The addition is undone if it raised
+the depth to a value above `max_depth`.
+
+**Proposition.** Let $`g'`$ be $`g`$ after an add-node, with grid patterns
+$`G'`$ and $`G`$ and depths $`D'`$ and $`D`$. Then $`D' - D \in \{0, 1\}`$,
+$`G' = G \otimes J_{a^{D'-D}}`$, and for every sequence of sensor signals
+the networks of $`g'`$ and $`g`$ give the same outputs, under either decode.
+
+*Sketch.* The new child has height 0 and $`P_k = J_a`$, so heights rise by
+at most one. If the cell was unrefined, its block changes from
+$`M_p[r,c]\,J_{s_p}`$ to
+$`M_p[r,c] \cdot 1 \cdot (J_a \otimes J_{s'_p/a}) = M_p[r,c]\,J_{s'_p}`$;
+if it was refined, the new link adds zero. Every other block of $`P_p`$ is
+uniform or a sum of terms $`P_q \otimes J`$, and a block of either kind at the
+new size $`s'_p`$ is the old block $`\otimes\, J_{s'_p/s_p}`$. Hence
+$`P'_p = P_p \otimes J_{s'_p/s_p}`$, and by the same step
+$`P'_n = P_n \otimes J_{s'_n/s_n}`$ for every ancestor $`n`$ up to the
+root. If $`D' = D`$ the grid network is unchanged. If $`D' = D + 1`$, index
+the new grid by pairs $`(i, e)`$, $`0 \le e < a`$, so that
+$`G'[(i,e),(j,f)] = G[i,j]`$, and suppose $`x'_{(i,e)} = x_i`$. The input
+to neuron $`(j, f)`$ is
+
+```math
+\sum_{i} \sum_{e=0}^{a-1} x_i \, a^{-(D+1)} \, G[i,j] \; + \; \sum_i \sigma_i \, G[m_i, j] \; = \; \sum_i x_i \, a^{-D} \, G[i,j] \; + \; \sum_i \sigma_i \, G[m_i, j]
+```
+
+the input to neuron $`j`$ of the old network: the $`a`$ children of a
+neuron each send $`1/a`$ of what it sent. The sensor term uses the fact
+that attachment descends level by level (Layout), so a sensor's new neuron
+is $`(m_i, e)`$ for some $`e`$, and likewise for the outputs. The states
+therefore stay equal and so do the outputs. The adaptive networks follow by
+the equivalence of the previous section. $`\square`$
+
+The statement is exact in real arithmetic; in floating point the outputs
+agree to rounding. Growth changes what later mutations can reach, not what
+the network computes: the child's entries and the link weight are new
+parameters, and in the adaptive network the blocks of row and column
+$`r`$ and $`c`$ of $`p`$ become separate neurons.
+
+### Layout
+
+A layout places the grid neurons of each depth in $`[-1, 1]^{\mathrm{dims}}`$,
+dims 2 or 3. The index of a neuron at depth $`d`$ has $`(d+1)\,h`$ bits,
+$`h`$ per digit; write them $`\beta_0, \beta_1, \dots`$ from the most
+significant. Each bit halves the space along one axis. A *level string* of
+$`h`$ letters names the axes of one digit's bits, coarsest first (`xyyy`:
+16 blocks, 2 along x by 8 along y). A layout is a list of level strings,
+the founder's first; with $`n`$ letters written in all, bit $`j \ge n`$
+takes the letter at $`n - h + ((j - n) \bmod h)`$, that is, the last string
+repeats. The founder shapes of a config differ in the first string only,
+and a genome uses the layout of its shape.
+
+For each axis $`\alpha`$, the bits assigned to it, in order, form the
+binary number $`c_\alpha`$ of $`b_\alpha`$ bits. On the x axis the bits are
+read as a Gray code and decoded,
+$`c_x \leftarrow c_x \oplus (c_x \gg 1) \oplus (c_x \gg 2) \oplus \cdots`$,
+so mirroring a neuron about $`x = 0`$ flips one bit of its index. The
+neuron's coordinate on axis $`\alpha`$ is
+
+```math
+q_\alpha = -1 + \frac{2 \, c_\alpha}{2^{b_\alpha} - 1}
+```
+
+a regular grid with the end points included. The grids of successive depths
+are not nested: a neuron's children do not lie inside a cell around it.
+
+Sensors and outputs are points $`p`$ of the same space at the task's
+coordinates. At depth 0 a point attaches to the neuron with
+
+```math
+c_\alpha = \mathrm{round}\Bigl( \frac{(p_\alpha + 1)\,(2^{b_\alpha} - 1)}{2} \Bigr)
+```
+
+on every axis, a half rounding to the even integer. At depth $`d \ge 1`$
+the neuron $`m^{(d)}`$ is found from $`m^{(d-1)}`$ among its $`a`$ children,
+
+```math
+m^{(d)} = \arg\min_{a\, m^{(d-1)} \,\le\, k \,<\, a\, m^{(d-1)} + a} \; \lVert q^{(d)}_k - p \rVert^2
+```
+
+with $`q^{(d)}_k`$ the position of neuron $`k`$ at depth $`d`$ and the
+lowest $`k`$ winning a tie. This is not always the nearest neuron of the
+grid at depth $`d`$; it keeps a point inside its depth-0 block, which the
+proposition needs. The grid network uses $`m^{(D)}`$ and the adaptive
+network $`\lambda(m^{(D)})`$.
+
+### Mutation and distance
+
+An offspring made by mutation receives one operator. Below,
+$`\mathcal{N}(0, \sigma^2)`$ is a normal draw with $`\sigma`$ =
+`weight_step`, and a uniform draw of a node or a link is over all of the
+genome's:
+
+| operator | probability | effect |
+| --- | --- | --- |
+| add node | $`\pi_{\mathrm{node}} / \Pi`$ | as in Neutral growth |
+| add link | $`\pi_{\mathrm{link}} / \Pi`$ | see below |
+| matrix edit | $`(\pi_{\mathrm{par}} / \Pi)\,(\rho_M / R)`$ | on a uniform node $`n`$, see below |
+| link-weight step | $`(\pi_{\mathrm{par}} / \Pi)\,(\rho_W / R)`$ | on a uniform link, $`w \leftarrow w + \mathcal{N}(0, \sigma^2)`$ |
+| clear cell | $`(\pi_{\mathrm{par}} / \Pi)\,(\rho_C / R)`$ | $`M_n[r,c] \leftarrow 0`$ |
+
+Here $`\Pi = \pi_{\mathrm{node}} + \pi_{\mathrm{link}} + \pi_{\mathrm{par}}`$
+(`add_node_prob`, `add_link_prob`, `parameter_edit_prob`) and
+$`R = \rho_M + \rho_W + \rho_C`$ (`matrix_edit_rate`, `link_weight_rate`,
+`clear_cell_rate`), with $`\rho_W = 0`$ in a genome without links. The
+config values are weights, not probabilities: the shipped 0.94, 0.03 and
+0.02 sum to 0.99, and 0.5, 0.5 and 0.01 to 1.01.
+
+The matrix edit with `matrix_edit = rank1` is, with probability `rank1_share`,
+the rank-one edit
+
+```math
+M_n \leftarrow M_n + s \, u v^{\top}, \qquad u, v \sim \mathcal{N}(0, I_a) \text{ independent}, \quad s = \texttt{rank1\_step}
+```
+
+which moves every entry, zeros included; otherwise, and always with
+`matrix_edit = cell`, it is the one-cell edit
+
+```math
+M_n[r,c] \leftarrow M_n[r,c] + \mathcal{N}(0, \sigma^2), \qquad (r,c) \text{ uniform over the } a^2 \text{ cells}
+```
+
+Clear cell and add link choose a cell the same way: a node uniformly among
+those with a non-zero entry, then one of its non-zero cells uniformly;
+neither does anything if every matrix is zero. Add link then draws a child
+$`k`$ uniformly among all nodes and, unless $`k = p`$ or $`p`$ can be
+reached from $`k`$ (a cycle), sets the link $`(p, (r,c), k, w)`$ with
+$`w \sim \mathcal{N}(0, \sigma^2)`$, replacing the weight if the genome
+already has that link. Add link does not check the depth, so it can produce
+a genome that does not decode. A founder is a zero root matrix after one
+mutation. Crossover copies the fitter parent's nodes and links (the second
+parent's on a tie) and, for each that the other parent also has, takes the
+other's matrix or weight with probability 1/2, whole; parents of different
+shapes are not mixed.
+
+The compatibility distance uses the links only. Let $`I_1, I_2`$ be the
+innovation numbers of two genomes of one shape, both non-empty,
+$`\tau = \min(\max I_1, \max I_2)`$, and among the innovations in exactly
+one genome let $`n_D`$ be the number that are $`\le \tau`$ (disjoint) and
+$`n_E`$ the number above (excess). Then
+
+```math
+\delta = \frac{c_D \, n_D + c_E \, n_E}{\max(|I_1|, |I_2|)} \; + \; c_W \, \frac{1}{|I_1 \cap I_2|} \sum_{\iota \in I_1 \cap I_2} \bigl| w^{(1)}_\iota - w^{(2)}_\iota \bigr|
+```
+
+with the last term zero when no link matches. Two genomes without links
+are at distance 0; a genome with links and one without, and any two
+genomes of different shapes, are at distance $`\infty`$. The matrices do
+not enter.
+
+### Quantization and pruning
+
+*Quantized genome.* With $`b`$ = `genome_bits`, step $`\Delta = 1/n`$ and
+$`T = 2^{b-1} - 1`$, every matrix entry and link weight $`x`$ is replaced
+after each mutation by
+
+```math
+x \leftarrow \Delta \cdot \mathrm{clip}\bigl( \mathrm{rnd}(x / \Delta),\, -T,\, T \bigr)
+```
+
+where rnd is rounding to the nearest integer, halves to even (`nearest`),
+or $`\lfloor z \rfloor`$ plus one with probability $`z - \lfloor z \rfloor`$
+(`stochastic`). A value already on the grid does not move. The values 1 of
+neutral growth are on the grid, so the proposition holds for quantized
+genomes.
+
+*Rounded weights* (`weight_bits` $`= b`$, used by `k2-quantized-maze`). The
+pattern, not the weight matrix, is rounded:
+
+```math
+A[u,v] \leftarrow s_v \cdot \mathrm{clip}\Bigl( \mathrm{rnd}\bigl( A[u,v] / s_v \bigr),\, -T,\, T \Bigr), \qquad s_v = \frac{\max |A|}{T}
+```
+
+with the maximum over the whole pattern (`tensor`) or over column $`v`$,
+the weights into one neuron (`neuron`); $`s_v = 1/T`$ where that maximum is
+zero, and rnd is halves to even. The weights and the sensor rows are then
+taken from the rounded pattern. The grid pattern repeats the leaf pattern,
+so both have the same maxima and round alike, and the two decodes still
+agree.
+
+*Fixed-point states* (`activation_bits` $`= b`$): each sensor signal, and
+each state after each step, is replaced by
+$`\mathrm{rnd}(x \,(2^b - 1)) / (2^b - 1)`$.
+
+*Pruning.* Let $`u \to v`$ when $`W[u,v] \ne 0`$, and $`\to^{*}`$ be its
+reflexive transitive closure. With $`S`$ the neurons that some sensor row
+reaches directly, $`S = \{ v : A[m_i, v] \ne 0 \text{ for some } i \}`$, and
+$`O`$ the output neurons,
+
+```math
+\mathrm{driven} = \{ v : s \to^{*} v,\; s \in S \}, \qquad
+\mathrm{reaches} = \{ u : u \to^{*} o,\; o \in O \}, \qquad
+\mathrm{effective} = \mathrm{driven} \cap \mathrm{reaches}
+```
+
+```math
+\mathrm{kept} = O \cup \begin{cases} \mathrm{reaches} & \text{if } \varphi(0) \ne 0 \\ \mathrm{effective} & \text{if } \varphi(0) = 0 \end{cases}
+```
+
+Each closure is one breadth-first sweep. The pruned network sets to zero
+every weight and sensor term into or out of a neuron outside kept, and
+gives the same outputs.
 
 ## Relation to the C# implementation
 
