@@ -102,6 +102,36 @@ by path. The champion file holds a quantized genome exactly, and
 This is separate from `k2-quantized-maze` above, which rounds the weights of
 champions that were evolved in floats.
 
+## CarRacing from pixels (exploratory)
+
+Not one of the paper's tasks: K² Graph driving Gymnasium's `CarRacing-v3`
+from the image, with settings that are ours and still changing.
+
+```bash
+uv sync --extra carracing                  # Box2D, pygame, Pillow
+uv run --extra carracing k2-carracing --seed 0 --population 150 --workers 8
+uv run --extra carracing k2-carracing --replay champion.xml --episodes 10 --video drive.gif
+uv run --extra carracing k2-carracing --benchmark   # steps per second, cost of a generation
+```
+
+The frame, without its indicator bar, is averaged down to 8 x 8 per colour
+channel. The neurons are a 3D grid whose founder level is four layers of
+2 x 2; the red, green and blue images sit on the first three layers and the
+four outputs (left, right, gas, brake) on the last. A pixel's signal is
+divided by the number of pixels on its founder neuron, so growth stays
+neutral. Every genome of a generation drives the same tracks, new ones each
+generation; an episode ends early when no new tile has come for 100 steps.
+A genome whose score reaches 900 is driven on 100 fresh full-length tracks,
+and the run is solved if that mean reaches 900 (Gymnasium's bar). The task's
+settings are the `[CarRacing]` section of `configs/k2_carracing.ini` and
+options of `k2-carracing`; the module docstring
+(`k2graph/experiments/carracing.py`) has the details.
+
+On x86-64 the extra installs from wheels. On aarch64 Box2D has no wheel: it
+is built from the `box2d-py` source, which needs `swig`, a C++ compiler and
+the Python headers (on Debian or Ubuntu: `swig build-essential python3-dev`).
+The environment draws its frames off screen and needs no display.
+
 ## Pruning
 
 `k2graph.prune` finds the neurons of a decoded network that can matter. It
@@ -305,7 +335,7 @@ What is the same and what is not:
 | `k2graph.files` | genome and population files, in the C# format |
 | `k2graph.neat_compat` | SharpNEAT's generation step as neat-python reproduction, species and stagnation classes |
 | `k2graph.runner` | the generation loop and run records |
-| `k2graph.experiments` | the three tasks, their configs, and the quantized maze re-scoring |
+| `k2graph.experiments` | the three tasks, their configs, the quantized maze re-scoring, and CarRacing |
 
 ## License
 
