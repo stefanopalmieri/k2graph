@@ -102,6 +102,12 @@ class CarRacingSettings:
     solve_episodes: int = 100
     fitness_shift: float | None = None  # None: 0.1 * patience + 1
     skip_render: bool = True
+    #: "separate": gas and brake are two outputs. "difference": the pedal is
+    #: gas - brake, gas when positive and brake when negative.
+    pedals: str = "separate"
+    #: A pixel's signal is ``(value - signal_centre) * signal_gain``.
+    signal_centre: float = 0.0
+    signal_gain: float = 1.0
 
     @property
     def shift(self) -> float:
@@ -129,14 +135,18 @@ class CarRacingSettings:
                 values[name] = None if text.strip().lower() == "auto" else float(text)
             elif name == "skip_render":
                 values[name] = parser.getboolean(cls.SECTION, name)
-            elif name == "solve_threshold":
+            elif name in ("solve_threshold", "signal_centre", "signal_gain"):
                 values[name] = float(text)
+            elif name == "pedals":
+                values[name] = text.strip()
             else:
                 values[name] = int(text)
         values.update({k: v for k, v in overrides.items() if v is not None})
         settings = cls(**values)
         if settings.image_size < 2 or settings.action_repeat < 1 or settings.max_steps < 1:
             raise ValueError(f"image_size >= 2, action_repeat >= 1, max_steps >= 1: {settings}")
+        if settings.pedals not in ("separate", "difference"):
+            raise ValueError(f"pedals is 'separate' or 'difference', got {settings.pedals!r}")
         return settings
 
     SECTION = "CarRacing"
@@ -207,7 +217,14 @@ class Controller:
     sensor rows at depth 0 in place of 192.
     """
 
-    def __init__(self, network: K2Network, scale: np.ndarray, scaler: Downscaler) -> None:
+    def __init__(
+        self,
+        network: K2Network,
+        scale: np.ndarray,
+        scaler: Downscaler,
+        task: CarRacingSettings | None = None,
+    ) -> None:
+        self.task = task or CarRacingSettings()
         rows, group = np.unique(network.input_weights, axis=0, return_inverse=True)
         group = np.asarray(group).reshape(-1)
         self._pool = np.zeros((rows.shape[0], scale.size))
@@ -221,11 +238,15 @@ class Controller:
 
     def outputs(self, frame: np.ndarray) -> np.ndarray:
         """One network step on a frame: left, right, gas, brake."""
-        return self.network.activate(self._pool @ self.scaler(frame))
+        signals = (self.scaler(frame) - self.task.signal_centre) * self.task.signal_gain
+        return self.network.activate(self._pool @ signals)
 
     def act(self, frame: np.ndarray) -> np.ndarray:
         """The environment's action for a frame: steer, gas, brake."""
         left, right, gas, brake = self.outputs(frame)
+        if self.task.pedals == "difference":
+            pedal = gas - brake
+            gas, brake = max(pedal, 0.0), max(-pedal, 0.0)
         return np.array([right - left, gas, brake], dtype=np.float32)
 
 
@@ -280,7 +301,7 @@ class K2CarRacingEvaluator:
         network = self.settings.decode(genome, self.layouts, steepened_sigmoid, 1)
         if network is None:
             return None
-        return Controller(network, self._scales[genome.shape], self.scaler)
+        return Controller(network, self._scales[genome.shape], self.scaler, self.task)
 
     def episode(
         self, controller, seed: int, *, early_stop: bool = True, env=None, on_frame=None
@@ -610,6 +631,9 @@ def main(argv: list[str] | None = None) -> int:
     task.add_argument("--solve-threshold", type=float, help="Mean return that counts as solved.")
     task.add_argument("--solve-episodes", type=int, help="Episodes of the solve test.")
     task.add_argument("--fitness-shift", type=float, help="Added to the return for fitness.")
+    task.add_argument("--pedals", choices=("separate", "difference"), help="Gas and brake outputs.")
+    task.add_argument("--signal-centre", type=float, help="Subtracted from every pixel value.")
+    task.add_argument("--signal-gain", type=float, help="Multiplies the centred pixel value.")
     task.add_argument("--no-skip-render", dest="skip_render", action="store_false", default=None,
                       help="Draw every frame, also those nobody reads.")  # fmt: skip
     other = parser.add_argument_group("instead of evolving")
@@ -624,6 +648,7 @@ def main(argv: list[str] | None = None) -> int:
         for name in (
             "image_size", "action_repeat", "max_steps", "patience", "tracks_per_generation",
             "solve_threshold", "solve_episodes", "fitness_shift", "skip_render",
+            "pedals", "signal_centre", "signal_gain",
         )
     }  # fmt: skip
     shared = {"seed": args.seed, "config_name": args.config, "decode": args.decode}
