@@ -198,6 +198,7 @@ def evolve(
     config_summary: dict | None = None,
     workers: int = 1,
     evaluator_factory: Callable[[], object] | None = None,
+    on_generation: Callable[[int, object, Evaluation, bool], None] | None = None,
 ) -> tuple[RunResult, object | None]:
     """Run an evolutionary search.
 
@@ -214,6 +215,9 @@ def evolve(
         workers: Processes to score genomes with. 1 evaluates in-process.
         evaluator_factory: Zero-argument callable building an evaluator,
             required when ``workers > 1``: each worker builds its own.
+        on_generation: Called after every generation with ``(generation,
+            that generation's best genome, its evaluation, whether it is
+            the fittest seen so far)``.
 
     Returns:
         The run record, and the genome to keep: the first to report
@@ -268,6 +272,10 @@ def evolve(
             if solved_this_gen and solved_genome is None:
                 solved_genome, solved_evaluation = candidates[0]
 
+            if on_generation is not None:
+                on_generation(
+                    generation, gen_best_genome, gen_best, gen_best.fitness > best_fitness
+                )
             if gen_best.fitness > best_fitness:
                 best_fitness = gen_best.fitness
                 best_accuracy = gen_best.accuracy
