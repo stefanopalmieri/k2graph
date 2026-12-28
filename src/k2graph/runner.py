@@ -6,6 +6,19 @@ fitness floored at ``MIN_GENOME_FITNESS``, so that a run can stop the moment a g
 task, records one line of statistics per generation, and scores genomes in a
 process pool when asked. Scoring a genome draws no random numbers, so a
 pooled run produces the same generations as a serial one.
+
+An evaluator may define two more methods, both optional:
+
+- ``start_generation(generation)`` is called before a generation is scored,
+  in whichever process does the scoring, for a task whose episodes change
+  from one generation to the next. Every genome is scored every generation,
+  elites included, so none keeps a fitness earned on other episodes.
+- ``confirm(genome, run)`` is called on the fittest genome of a generation
+  that reported ``solved``, for a task whose success is decided by a longer
+  test than one scoring. It returns a dict with a ``passed`` item; the run
+  counts as solved only if that is true. ``run(method, arguments)`` calls
+  the named evaluator method once per argument tuple, across the pool's
+  workers when there is a pool, and returns the results in order.
 """
 
 from __future__ import annotations
@@ -41,6 +54,9 @@ class Evaluation:
     neurons: int = 0
     connections: int = 0
     solved: bool = False
+    #: The task's own measure when fitness is a transform of it (an episode
+    #: return, say); recorded and printed alongside the fitness.
+    score: float | None = None
 
 
 @dataclass
@@ -57,6 +73,9 @@ class GenerationRecord:
     best_genome_nodes: int = 0
     best_genome_links: int = 0
     elapsed_seconds: float = 0.0
+    #: The fittest genome's ``score`` and the generation's mean, if reported.
+    best_score: float | None = None
+    mean_score: float | None = None
 
 
 @dataclass
@@ -80,6 +99,8 @@ class RunResult:
     solved_accuracy: float | None = None
     history: list[GenerationRecord] = field(default_factory=list)
     config_summary: dict = field(default_factory=dict)
+    #: What every ``confirm`` returned, with its generation and genome key.
+    confirmations: list[dict] = field(default_factory=list)
 
     @property
     def stem(self) -> str:
@@ -117,8 +138,20 @@ def _worker_init(factory, config) -> None:
     _WORKER_CONFIG = config
 
 
-def _worker_eval(genome) -> Evaluation:
+def _worker_eval(item) -> Evaluation:
+    generation, genome = item
+    _start_generation(_WORKER_EVALUATOR, generation)
     return _WORKER_EVALUATOR(genome, _WORKER_CONFIG)
+
+
+def _worker_call(method: str, arguments: tuple):
+    return getattr(_WORKER_EVALUATOR, method)(*arguments)
+
+
+def _start_generation(evaluator, generation: int) -> None:
+    start = getattr(evaluator, "start_generation", None)
+    if start is not None:
+        start(generation)
 
 
 class _Evaluators:
@@ -135,10 +168,17 @@ class _Evaluators:
                 processes=workers, initializer=_worker_init, initargs=(factory, config)
             )
 
-    def __call__(self, genomes: list) -> list[Evaluation]:
+    def __call__(self, genomes: list, generation: int) -> list[Evaluation]:
+        _start_generation(self.evaluate, generation)
         if self.pool is None:
             return [self.evaluate(genome, self.config) for genome in genomes]
-        return self.pool.map(_worker_eval, genomes, chunksize=4)
+        return self.pool.map(_worker_eval, [(generation, g) for g in genomes], chunksize=4)
+
+    def run(self, method: str, arguments: list[tuple]) -> list:
+        """Call an evaluator method once per argument tuple."""
+        if self.pool is None:
+            return [getattr(self.evaluate, method)(*a) for a in arguments]
+        return self.pool.starmap(_worker_call, [(method, a) for a in arguments], chunksize=1)
 
     def close(self) -> None:
         if self.pool is not None:
@@ -158,6 +198,7 @@ def evolve(
     config_summary: dict | None = None,
     workers: int = 1,
     evaluator_factory: Callable[[], object] | None = None,
+    on_generation: Callable[[int, object, Evaluation, bool], None] | None = None,
 ) -> tuple[RunResult, object | None]:
     """Run an evolutionary search.
 
@@ -174,6 +215,9 @@ def evolve(
         workers: Processes to score genomes with. 1 evaluates in-process.
         evaluator_factory: Zero-argument callable building an evaluator,
             required when ``workers > 1``: each worker builds its own.
+        on_generation: Called after every generation with ``(generation,
+            that generation's best genome, its evaluation, whether it is
+            the fittest seen so far)``.
 
     Returns:
         The run record, and the genome to keep: the first to report
@@ -191,6 +235,8 @@ def evolve(
     solved_evaluation: Evaluation | None = None
     solved_at: int | None = None
     extinct = False
+    confirmations: list[dict] = []
+    confirm = getattr(evaluate, "confirm", None)
 
     evaluators = _Evaluators(evaluate, evaluator_factory, config, workers)
     try:
@@ -201,19 +247,35 @@ def evolve(
             gen_best: Evaluation | None = None
             gen_best_genome = None
             total = 0.0
-            solved_this_gen = False
-            for genome, evaluation in zip(genomes, evaluators(genomes), strict=True):
+            scores: list[float] = []
+            candidates: list[tuple] = []
+            for genome, evaluation in zip(genomes, evaluators(genomes, generation), strict=True):
                 if evaluation.fitness < MIN_GENOME_FITNESS:
                     evaluation = replace(evaluation, fitness=MIN_GENOME_FITNESS)
                 genome.fitness = evaluation.fitness
                 total += evaluation.fitness
+                if evaluation.score is not None:
+                    scores.append(evaluation.score)
                 if gen_best is None or evaluation.fitness > gen_best.fitness:
                     gen_best, gen_best_genome = evaluation, genome
                 if evaluation.solved:
-                    solved_this_gen = True
-                    if solved_genome is None:
-                        solved_genome, solved_evaluation = genome, evaluation
+                    candidates.append((genome, evaluation))
 
+            if candidates and confirm is not None:
+                # One confirmation a generation, of the fittest candidate.
+                genome, evaluation = max(candidates, key=lambda c: c[1].fitness)
+                outcome = dict(confirm(genome, evaluators.run))
+                confirmations.append({"generation": generation, "genome": genome.key, **outcome})
+                print(f"  gen {generation:5d}  confirm genome {genome.key}: {outcome}", flush=True)
+                candidates = [(genome, evaluation)] if outcome.get("passed") else []
+            solved_this_gen = bool(candidates)
+            if solved_this_gen and solved_genome is None:
+                solved_genome, solved_evaluation = candidates[0]
+
+            if on_generation is not None:
+                on_generation(
+                    generation, gen_best_genome, gen_best, gen_best.fitness > best_fitness
+                )
             if gen_best.fitness > best_fitness:
                 best_fitness = gen_best.fitness
                 best_accuracy = gen_best.accuracy
@@ -231,6 +293,8 @@ def evolve(
                 best_genome_nodes=nodes,
                 best_genome_links=links,
                 elapsed_seconds=time.perf_counter() - started,
+                best_score=gen_best.score,
+                mean_score=sum(scores) / len(scores) if scores else None,
             )
             history.append(record)
 
@@ -238,6 +302,8 @@ def evolve(
                 accuracy = (
                     "" if record.best_accuracy is None else f"acc {record.best_accuracy:6.2%}  "
                 )
+                if record.best_score is not None:
+                    accuracy += f"score {record.best_score:8.2f} (mean {record.mean_score:8.2f})  "
                 print(
                     f"  gen {generation:5d}  best {record.best_fitness:>10.5g}  "
                     f"mean {record.mean_fitness:>10.5g}  {accuracy}"
@@ -278,5 +344,6 @@ def evolve(
         solved_accuracy=None if solved_evaluation is None else solved_evaluation.accuracy,
         history=history,
         config_summary=config_summary or {},
+        confirmations=confirmations,
     )
     return result, (solved_genome if solved_genome is not None else best_genome)

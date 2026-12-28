@@ -128,6 +128,14 @@ def run_experiment(
         f"decode={settings.strategy}",
         flush=True,
     )
+
+    def checkpoint(generation, genome, evaluation, record_best) -> None:
+        """Keep every record-setting genome and every 25th generation's best."""
+        if record_best or generation % 25 == 0:
+            directory = Path(output_dir) / "checkpoints"
+            directory.mkdir(parents=True, exist_ok=True)
+            write_genome(genome, directory / f"gen{generation:05d}.xml", evaluator.layouts)
+
     try:
         result, champion = evolve(
             population,
@@ -138,6 +146,7 @@ def run_experiment(
             progress_every=progress_every,
             workers=workers,
             evaluator_factory=factory,
+            on_generation=checkpoint if output_dir else None,
             config_summary={"config": str(config_name), **asdict(settings), **(summary or {})},
         )
     finally:
