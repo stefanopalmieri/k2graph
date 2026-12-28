@@ -24,6 +24,16 @@ dependencies = [
 
 [project.optional-dependencies]
 viz = ["matplotlib>=3.8"]
+# CarRacing: Box2D and pygame (the environment), Pillow (replay GIFs).
+# box2d 2.3.10, which gymnasium[box2d] asks for, ships x86-64 wheels only and
+# no source; on aarch64 the same module comes from box2d-py, built from
+# source (needs swig, a C++ compiler and the Python headers).
+carracing = [
+    "pygame-ce>=2.1.3",
+    "box2d==2.3.10; platform_machine != 'aarch64'",
+    "box2d-py==2.3.8; platform_machine == 'aarch64'",
+    "pillow>=10",
+]
 
 [dependency-groups]
 dev = [
@@ -38,6 +48,7 @@ k2-dualtask = "k2graph.experiments.dualtask:main"
 k2-retina = "k2graph.experiments.retina:main"
 k2-quantized-maze = "k2graph.experiments.quantized_maze:main"
 k2-draw = "k2graph.visualize:main"
+k2-carracing = "k2graph.experiments.carracing:main"
 
 # None of the three is on PyPI at the revision needed, so each is pinned to a
 # commit. neat-python: the revision the package is tested against.
